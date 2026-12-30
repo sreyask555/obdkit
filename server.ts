@@ -83,10 +83,12 @@ function spawnBridge() {
 }
 
 const server = Bun.serve({
-  hostname: "127.0.0.1",
+  hostname: process.env.HOST ?? "127.0.0.1",   // set HOST=0.0.0.0 when hosting
   port: PORT,
   fetch(req, srv) {
     const url = new URL(req.url);
+    // Without the bridge there is no feed: refusing the socket sends the page into direct mode.
+    if (url.pathname === "/ws" && process.env.NO_BRIDGE) return new Response("no bridge", { status: 404 });
     if (url.pathname === "/ws") return srv.upgrade(req) ? undefined : new Response("upgrade failed", { status: 400 });
     if (url.pathname === "/") return new Response(Bun.file(join(ROOT, "public/index.html")));
     const asset = STATIC[url.pathname];
