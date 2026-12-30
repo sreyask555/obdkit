@@ -1,0 +1,7 @@
+.env/*
+
+# local runtime data (session logs contain the VIN and every reading)
+logs/
+.venv/
+__pycache__/
+.DS_Store

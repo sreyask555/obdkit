@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
+<link rel="preload" href="/fonts/montserrat.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="obdkit">
+<title>obdkit</title>
+<style>
+  @font-face { font-family: "Montserrat"; src: url("/fonts/montserrat.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  :root {
+    --bg: #0b0b0c; --text: #f4f4f5; --dim: #8e8e93; --faint: #56565b; --line: #1e1e21;
+    --ok: #34c759; --warn: #ffcc00; --bad: #ff453a; --cool: #64d2ff;
+    --sans: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans);
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 32px) clamp(48px, 10vw, 96px);
+    padding-left: max(clamp(16px, 4vw, 32px), env(safe-area-inset-left)); padding-right: max(clamp(16px, 4vw, 32px), env(safe-area-inset-right)); }
+
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; padding: clamp(18px, 4vw, 28px) 0 clamp(14px, 3vw, 20px); border-bottom: 1px solid var(--line); }
+  h1 { font: 600 15px var(--sans); margin: 0; letter-spacing: -.01em; }
+  #status { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; min-width: 0; }
+  #status i { flex: none; }
+  #status i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+  #status.running i { background: var(--ok); }
+  #status.busy i { background: var(--warn); }
+  #status.down i { background: var(--bad); }
+  #meta { margin-left: auto; color: var(--faint); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 20px; }
+  #meta b { font-weight: 400; color: var(--dim); }
+
+  section { padding-top: clamp(36px, 7vw, 56px); }
+  h2 { font: 500 13px var(--sans); color: var(--dim); margin: 0 0 20px; display: flex; align-items: baseline; gap: 16px; }
+  .lbl { color: var(--dim); font-size: 13px; }
+
+  /* headline readings */
+  .hero { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(20px, 6vw, 64px); padding-top: clamp(32px, 7vw, 56px); }
+  .big { min-width: 0; }
+  .big .num { font: 500 clamp(44px, 12vw, 88px)/1 var(--sans); letter-spacing: -.04em; margin: 10px 0 clamp(14px, 3vw, 22px) -.04em;
+    transition: color .3s; white-space: nowrap; }
+  .big .num small { font: 400 clamp(12px, 2.4vw, 15px) var(--sans); letter-spacing: 0; color: var(--dim); margin-left: clamp(4px, 1.2vw, 10px); }
+  .bar { height: 2px; background: var(--line); }
+  .bar span { display: block; height: 100%; width: 0; background: var(--text); transition: width .25s linear, background .3s; }
+
+  /* sensor grid */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 42%), 1fr)); gap: 0 clamp(20px, 4vw, 40px); }
+  .cell { border-top: 1px solid var(--line); padding: 16px 0 clamp(18px, 4vw, 28px); min-width: 0; }
+  .cell .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cell .val { font: 500 clamp(22px, 5.8vw, 28px)/1.15 var(--sans); letter-spacing: -.02em; margin-top: 6px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; transition: color .3s; }
+  .cell .val.txt { font-size: 17px; letter-spacing: -.01em; line-height: 34px; }
+  .cell .val small { font: 400 13px var(--sans); letter-spacing: 0; color: var(--dim); margin-left: 6px; }
+  .cell canvas { width: 100%; height: 28px; display: block; margin-top: 12px; }
+  .cell .rng { font-size: 12px; color: var(--faint); margin-top: 6px; height: 18px; }
+  .cell.stale .val, body.offline #cards .val, body.offline .big .num { color: var(--faint) !important; }
+  .hot { color: var(--bad) !important; } .caution { color: var(--warn) !important; } .cool { color: var(--cool) !important; }
+
+  .foot { color: var(--faint); font-size: 12px; margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; }
+
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: clamp(36px, 6vw, 64px); }
+  .two > div { min-width: 0; }
+  dl { margin: 0; }
+  dl > div { display: grid; grid-template-columns: minmax(110px, 150px) minmax(0, 1fr); gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+  dt { color: var(--dim); font-size: 13px; } dd { margin: 0; font-size: 13px; word-break: break-word; }
+  dd span { color: var(--faint); } .okc { color: var(--ok) !important; }
+
+  button, select { font: inherit; font-size: 12px; color: var(--dim); background: none; border: 0; padding: 0; cursor: pointer; }
+  button:hover, select:hover { color: var(--text); }
+  button { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+  :focus-visible { outline: 1px solid var(--dim); outline-offset: 4px; border-radius: 2px; }
+
+  details { border-top: 1px solid var(--line); margin-top: 56px; }
+  summary { padding: 16px 0; color: var(--dim); font-size: 13px; cursor: pointer; list-style: none; display: flex; gap: 10px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "+"; color: var(--faint); width: 10px; } details[open] summary::before { content: "–"; }
+  .logbar { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; margin-bottom: 12px; }
+  .logbar input[type=text] { flex: 1 1 260px; min-width: 0; font: 12px var(--mono); color: var(--text); background: none; border: 0;
+    border-bottom: 1px solid var(--line); padding: 8px 0; outline: none; }
+  .logbar input[type=text]:focus { border-color: var(--dim); }
+  .logbar input::placeholder { color: var(--faint); }
+  .logbar label { font-size: 12px; color: var(--dim); display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+  input[type=checkbox] { accent-color: #d1d1d6; margin: 0; }
+  #log { height: min(300px, 50vh); overflow-y: auto; font: 12px/1.6 var(--mono); color: var(--dim); white-space: pre-wrap; word-break: break-all; }
+  #log .rx { color: var(--text); } #log .t, #log .ms { color: var(--faint); } #log .con { color: var(--text); font-weight: 600; }
+
+  #install { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translate(-50%, 140%);
+    display: flex; align-items: center; gap: 18px; width: max-content; max-width: calc(100vw - 32px);
+    padding: 12px 16px; background: #1a1a1c; border: 1px solid #2c2c30; border-radius: 12px; font-size: 13px;
+    transition: transform .35s cubic-bezier(.2, .8, .2, 1); z-index: 10; }
+  #install.show { transform: translate(-50%, 0); }
+  #install span { color: var(--text); min-width: 0; }
+  #install button { white-space: nowrap; }
+  #install .go { color: var(--bg); background: var(--text); text-decoration: none; padding: 6px 12px; border-radius: 7px; font-weight: 500; }
+  @media (prefers-reduced-motion: reduce) { #install { transition: none; } }
+  @media (display-mode: standalone) { header { padding-top: max(clamp(18px, 4vw, 28px), env(safe-area-inset-top)); } }
+
+  /* bigger tap targets on touch screens */
+  @media (pointer: coarse) {
+    button, select, summary, .logbar label { min-height: 36px; }
+    button, select { padding: 8px 0; } .logbar input[type=text] { font-size: 16px; }
+  }
+  /* phones: status line takes its own row, car details drop below it */
+  @media (max-width: 560px) {
+    #status { flex: 1 1 60%; } #meta { margin-left: 0; flex-basis: 100%; }
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .foot { flex-direction: column; align-items: flex-start; }
+  }
+  @media (max-width: 300px) { .hero, .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>obdkit</h1>
+    <div id="status" class="busy"><i></i><span id="state">Connecting…</span></div>
+    <div id="meta"><span id="m-car"></span><span>Battery <b id="m-volt">–</b></span><span><b id="m-rate">–</b></span></div>
+  </header>
+
+  <div class="hero">
+    <div class="big" id="g-rpm"></div>
+    <div class="big" id="g-spd"></div>
+  </div>
+
+  <section>
+    <h2>Sensors</h2>
+    <div class="grid" id="cards"></div>
+  </section>
+
+  <section>
+    <h2>Trip <button id="trip-reset">Reset</button></h2>
+    <div class="grid" id="trip"></div>
+    <p class="foot">
+      <label>Fuel <select id="fuel"><option value="auto">Auto</option><option value="petrol">Petrol</option><option value="diesel">Diesel</option></select></label>
+      <span id="fuel-note"></span>
+    </p>
+  </section>
+
+  <section class="two">
+    <div><h2>Vehicle</h2><dl id="veh"></dl></div>
+    <div><h2>Diagnostics <button id="dtc-refresh">Re-read</button></h2><dl id="diag"></dl></div>
+  </section>
+
+  <details id="rawbox">
+    <summary>Raw adapter traffic</summary>
+    <div class="logbar">
+      <input type="text" id="cmd" placeholder="Read-only request, e.g. 010C, 0902, 03, ATRV — press Enter" spellcheck="false" autocomplete="off">
+      <label><input type="checkbox" id="pause"> Pause</label>
+      <label><input type="checkbox" id="hidepoll"> Hide polling</label>
+    </div>
+    <div id="log"></div>
+  </details>
+</div>
+
+<div id="install" role="dialog" aria-label="Install obdkit" hidden>
+  <span id="install-text">Install obdkit as an app</span>
+  <button class="go" id="install-go">Install</button>
+  <button id="install-no">Not now</button>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const HISTORY_S = 120;
+const fields = new Map();
+let ws, pollSet = new Set(), diesel = false;
+
+// ---------- headline readings
+function big(id, label, unit, max, bands) {
+  $(id).innerHTML = `<div class="lbl">${label}</div><div class="num"><span>–</span><small>${unit}</small></div><div class="bar"><span></span></div>`;
+  const num = $(id).querySelector(".num"), txt = num.querySelector("span"), fill = $(id).querySelector(".bar span");
+  return (v) => {
+    txt.textContent = Math.round(v);
+    fill.style.width = Math.max(0, Math.min(1, v / max)) * 100 + "%";
+    const lvl = v >= bands[1] ? "hot" : v >= bands[0] ? "caution" : "";
+    num.className = "num " + lvl;
+    fill.style.background = lvl === "hot" ? css("--bad") : lvl ? css("--warn") : "";
+  };
+}
+let setRpm = big("g-rpm", "Engine speed", "rpm", 7000, [5200, 6300]);
+const setSpd = big("g-spd", "Speed", "km/h", 180, [100, 130]);
+
+// ---------- which readings get colour, and when (everything else stays white)
+const LIMITS = {
+  "05": (v) => v >= 110 ? "hot" : v >= 102 ? "caution" : v < 60 ? "cool" : "",
+  "5C": (v) => v >= 130 ? "hot" : v >= 120 ? "caution" : "",
+  "0F": (v) => v >= 70 ? "caution" : "",
+  "04": (v) => v >= 95 ? "caution" : "",
+  "2F": (v) => v <= 8 ? "hot" : v <= 15 ? "caution" : "",
+};
+
+function fmt(v) {
+  if (v == null) return "–";
+  if (typeof v !== "number") return v;
+  const a = Math.abs(v);
+  return a >= 1000 ? Math.round(v).toLocaleString() : a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1).replace(/\.0$/, "") : String(+v.toFixed(2));
+}
+const dur = (s) => s == null ? "–" : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+// ---------- sensor cells
+const HERO = new Set(["0C", "0D"]);
+function buildCards(list) {
+  $("cards").innerHTML = "";
+  fields.clear();
+  for (const m of list) {
+    if (HERO.has(m.key)) continue;
+    const el = document.createElement("div");
+    el.className = "cell stale";
+    el.title = m.pid ? `OBD mode 01, PID ${m.pid}` : "Calculated from other readings";
+    el.innerHTML = `<div class="lbl">${esc(m.name)}${m.derived ? " (est.)" : ""}</div><div class="val">–</div><canvas></canvas><div class="rng"></div>`;
+    $("cards").appendChild(el);
+    fields.set(m.key, { meta: m, el, val: el.querySelector(".val"), cv: el.querySelector("canvas"), rng: el.querySelector(".rng"),
+      hist: [], min: Infinity, max: -Infinity, dirty: false, last: 0 });
+  }
+}
+function update(key, v, ts, replay) {
+  if (key === "0C" && v != null) setRpm(v);
+  if (key === "0D" && v != null) setSpd(v);
+  const f = fields.get(key);
+  if (!f) return;
+  f.last = Date.now();
+  f.el.classList.remove("stale");
+  const num = typeof v === "number";
+  f.numeric = num;
+  const lvl = num && LIMITS[key] ? LIMITS[key](v) : "";
+  f.val.className = "val" + (lvl ? " " + lvl : "") + (!num && v != null ? " txt" : "");
+  const unit = f.meta.unit && v != null && f.meta.unit !== "hex" ? `<small>${esc(f.meta.unit)}</small>` : "";
+  f.val.innerHTML = esc(fmt(v)) + unit;
+  if (!num) f.cv.style.visibility = "hidden";
+  if (!num || replay) return;
+  f.cv.style.visibility = "";
+  f.hist.push([ts, v]);
+  while (f.hist.length && f.hist[0][0] < ts - HISTORY_S) f.hist.shift();
+  f.min = Math.min(f.min, v); f.max = Math.max(f.max, v);
+  f.dirty = true;
+}
+function draw() {
+  const now = Date.now();
+  for (const f of fields.values()) {
+    if (f.last && now - f.last > 8000) f.el.classList.add("stale");
+    if (!f.dirty) continue;
+    f.dirty = false;
+    f.rng.textContent = f.min === f.max ? "" : `${fmt(f.min)} – ${fmt(f.max)}`;
+    const c = f.cv, dpr = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const hs = f.hist; if (hs.length < 2) continue;
+    let lo = Infinity, hi = -Infinity;
+    for (const [, v] of hs) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (hi - lo < 1e-9) continue;   // unchanged reading: no trend line to draw
+    const t0 = hs[hs.length - 1][0] - HISTORY_S;
+    g.beginPath();
+    hs.forEach(([t, v], i) => {
+      const x = (t - t0) / HISTORY_S * w, y = h - 2 - (v - lo) / (hi - lo) * (h - 4);
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    });
+    g.strokeStyle = "#6e6e73"; g.lineWidth = 1; g.lineJoin = "round"; g.stroke();
+  }
+}
+setInterval(draw, 250);
+
+// Car or adapter gone: every live reading drops to zero (trip totals are kept).
+function zeroAll() {
+  setRpm(0); setSpd(0);
+  for (const f of fields.values()) {
+    const unit = f.numeric && f.meta.unit ? `<small>${esc(f.meta.unit)}</small>` : "";
+    f.val.className = "val";
+    f.val.innerHTML = (f.numeric ? "0" : "–") + unit;
+  }
+}
+
+// ---------- trip
+const TRIP = [["dist_km", "Distance", "km", 2], ["run_s", "Engine running"], ["idle_s", "Idling"], ["avg_speed", "Average speed", "km/h", 1],
+  ["max_speed", "Top speed", "km/h", 0], ["max_rpm", "Peak engine speed", "rpm", 0], ["fuel_l", "Fuel used (est.)", "L", 2], ["avg_kmpl", "Economy (est.)", "km/L", 1]];
+$("trip").innerHTML = TRIP.map(([k, n]) => `<div class="cell"><div class="lbl">${n}</div><div class="val" id="t-${k}">–</div></div>`).join("");
+
+// ---------- vehicle + diagnostics
+const row = (k, v) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`;
+function renderVehicle(m) {
+  const i = m.vin_info || {};
+  let h = "";
+  if (i.maker || i.year) h += row("Make", esc([i.maker, i.year].filter(Boolean).join(", ")));
+  h += row("VIN", m.vin ? esc(m.vin) : "<span>Not reported</span>");
+  for (const c of m.cal_ids || []) h += row("Calibration", esc(c.id));
+  for (const c of m.ecu_names || []) h += row("ECU", esc(c.name));
+  h += row("Control units", esc(Object.keys(m.ecus || {}).join(", ") || "–"));
+  h += row("Sensors exposed", String((m.supported || []).filter((p) => !["00", "01", "20", "40", "60", "80"].includes(p.pid)).length));
+  $("veh").innerHTML = h;
+  $("m-car").textContent = [i.maker, i.year].filter(Boolean).join(" ");
+}
+let mon = null, dtc = null, fuelInfo = null;
+function renderDiag() {
+  let h = "";
+  if (mon) {
+    h += row("Check-engine light", mon.mil ? '<b class="hot">On</b>' : '<span class="okc">Off</span>');
+    const flagDiesel = mon.ignition.startsWith("compression"), isDiesel = fuelInfo ? fuelInfo.fuel === "diesel" : flagDiesel;
+    h += row("Engine", (isDiesel ? "Diesel" : "Petrol") + (fuelInfo ? ` <span>— ${esc(fuelInfo.fuel_reason)}</span>` : ""));
+  }
+  if (dtc) {
+    const codes = (a) => a == null ? "<span>Not supported</span>" : a.length ? `<b class="hot">${a.map((c) => esc(c.code)).join(", ")}</b>` : "None";
+    h += row("Stored codes", codes(dtc.stored));
+    h += row("Pending codes", codes(dtc.pending));
+  }
+  if (mon) {
+    const bad = mon.tests.filter((t) => !t.complete);
+    h += row("Self-tests", !mon.tests.length ? "<span>None reported</span>" : bad.length
+      ? `<span class="caution">Not ready: ${bad.map((t) => esc(t.name)).join(", ")}</span>` : `All ${mon.tests.length} ready`);
+  }
+  $("diag").innerHTML = h;
+}
+
+// ---------- raw log
+const logEl = $("log");
+function addLog(html, isPoll) {
+  if ($("pause").checked || (isPoll && $("hidepoll").checked)) return;
+  const stick = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30;
+  const d = document.createElement("div");
+  d.innerHTML = html;
+  logEl.appendChild(d);
+  while (logEl.childElementCount > 400) logEl.firstChild.remove();
+  if (stick) logEl.scrollTop = logEl.scrollHeight;
+}
+let lastTxPoll = false;
+
+// ---------- feed
+const on = {
+  status(m) {
+    $("state").textContent = m.state === "running" ? "Live" : m.detail || m.state;
+    document.body.classList.toggle("offline", m.state !== "running");
+    if (m.state !== "running") zeroAll();
+    $("status").className = m.state === "running" ? "running" : m.state === "disconnected" || m.state === "error" ? "down" : "busy";
+  },
+  voltage(m) {
+    const e = $("m-volt");
+    e.textContent = m.v.toFixed(1) + " V";
+    e.className = m.v < 11.5 || m.v > 15.2 ? "hot" : m.v < 12.1 ? "caution" : "";
+  },
+  stats(m) { $("m-rate").textContent = `${m.cycle_hz.toFixed(1)} updates/s`; },
+  meta(m) { buildCards(m.fields); },
+  plan(m) {
+    pollSet = new Set([m.fast, ...m.rotating, ...m.slow.map((p) => [p])].filter((c) => c.length).map((c) => "01" + c.join("")));
+    pollSet.add("0101");
+  },
+  data(m) { for (const [k, v] of Object.entries(m.v)) update(k, v, m.ts, m.replay); },
+  vehicle: renderVehicle,
+  monitors(m) { mon = m; renderDiag(); },
+  dtcs(m) { dtc = m; renderDiag(); },
+  trip(m) {
+    for (const [k, , unit, dp] of TRIP) {
+      const v = m[k];
+      $("t-" + k).innerHTML = unit ? (v == null ? "–" : `${Number(v).toFixed(dp)}<small>${unit}</small>`) : dur(v);
+    }
+    const name = m.fuel === "diesel" ? "Diesel" : "Petrol";
+    if (diesel !== (m.fuel === "diesel") || !fuelInfo) {
+      diesel = m.fuel === "diesel";
+      setRpm = big("g-rpm", "Engine speed", "rpm", diesel ? 5000 : 7000, diesel ? [3800, 4500] : [5200, 6300]);
+    }
+    if (!fuelInfo || fuelInfo.fuel !== m.fuel || fuelInfo.fuel_reason !== m.fuel_reason) { fuelInfo = m; renderDiag(); }
+    $("fuel").options[0].textContent = `Auto (${name})`;
+    if (document.activeElement !== $("fuel")) $("fuel").value = m.fuel_mode === "auto" ? "auto" : m.fuel;
+    $("fuel-note").textContent = "Fuel figures are estimated from air flow" + (diesel ? " and read high for a diesel." : ".");
+  },
+  raw(m) {
+    const t = new Date(m.ts * 1000).toISOString().slice(11, 23);
+    if (m.dir === "tx") lastTxPoll = pollSet.has(m.data) || m.data === "ATRV";
+    addLog(`<span class="t">${t}</span> <span class="${m.dir}">${m.dir === "tx" ? "→" : "←"} ${esc(m.data)}</span>${m.ms != null ? ` <span class="ms">${m.ms} ms</span>` : ""}`, lastTxPoll);
+  },
+  console(m) { addLog(`<span class="con">${esc(m.cmd)} → ${esc(m.reply.join(" | ") || "(no reply)")}</span>`); },
+};
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); on[m.t]?.(m); };
+  ws.onclose = () => { on.status({ state: "disconnected", detail: "Server not reachable — retrying" }); setTimeout(connect, 1500); };
+}
+const send = (o) => ws?.readyState === 1 && ws.send(JSON.stringify(o));
+$("cmd").onkeydown = (e) => { const v = e.target.value.trim(); if (e.key === "Enter" && v) { send({ cmd: "raw", data: v }); e.target.value = ""; } };
+$("dtc-refresh").onclick = () => send({ cmd: "dtc" });
+$("fuel").onchange = (e) => send({ cmd: "fuel", fuel: e.target.value });
+$("trip-reset").onclick = () => send({ cmd: "trip_reset" });
+$("rawbox").ontoggle = () => { logEl.scrollTop = logEl.scrollHeight; };
+connect();
+
+// ---------- install as an app
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+(() => {
+  const box = $("install"), standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  localStorage.removeItem("install-dismissed");   // older versions remembered a dismissal for good
+  if (standalone) return;
+  let deferred = null;
+  const show = () => { box.hidden = false; requestAnimationFrame(() => box.classList.add("show")); };
+  const hide = () => { box.classList.remove("show"); setTimeout(() => { box.hidden = true; }, 400); };
+  // Chrome, Edge, Android: the browser hands us an install prompt to trigger from our own button.
+  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferred = e; show(); });
+  addEventListener("appinstalled", hide);
+  $("install-go").onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; hide(); };
+  $("install-no").onclick = hide;   // dismissed for this visit only; it returns the next time the site is opened
+  // iPhone/iPad Safari has no install prompt, so explain the manual route instead.
+  if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+    $("install-text").textContent = "To install: tap Share, then Add to Home Screen";
+    $("install-go").hidden = true; $("install-no").textContent = "OK";
+    setTimeout(show, 1500);
+  }
+})();
+</script>
+</body>
+</html>
