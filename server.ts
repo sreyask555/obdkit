@@ -9,6 +9,9 @@ const TOPIC = "feed";
 const STATIC: Record<string, string> = {
   "/manifest.webmanifest": "application/manifest+json",
   "/sw.js": "text/javascript",
+  "/obd/engine.js": "text/javascript",
+  "/obd/web-bluetooth.js": "text/javascript",
+  "/obd/capacitor-ble.js": "text/javascript",
   "/fonts/montserrat.woff2": "font/woff2",
   "/icon-192.png": "image/png",
   "/icon-512.png": "image/png",
@@ -106,7 +109,8 @@ const server = Bun.serve({
   },
 });
 
-bridge = spawnBridge();
+// NO_BRIDGE=1 serves the page only, leaving the adapter free for the browser (?direct).
+if (!process.env.NO_BRIDGE) bridge = spawnBridge();
 const stop = () => { stopping = true; bridge?.kill(); log.end(); process.exit(0); };
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);

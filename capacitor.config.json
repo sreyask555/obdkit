@@ -1,0 +1,6 @@
+{
+  "appId": "dev.obdkit.app",
+  "appName": "obdkit",
+  "webDir": "public",
+  "backgroundColor": "#0b0b0c"
+}

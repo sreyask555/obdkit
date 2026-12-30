@@ -84,3 +84,18 @@ bridge/obd_bridge.py   Bluetooth link, ELM327 protocol, decoding, polling
 server.ts              Runs the bridge, WebSocket feed, static files, logging
 public/                Dashboard page, icons, font, manifest, service worker
 ```
+
+## Running without the Python bridge
+
+The whole OBD engine also exists in JavaScript (`public/obd/engine.js`), so the page can talk to the adapter itself.
+
+- **Chrome or Edge (Android, macOS, Windows, Linux):** open the page with `?direct` (or host `public/` as a static site), then click **Connect adapter**. Uses Web Bluetooth. `bun run web` serves the page without starting the Python bridge.
+- **iPhone / iPad:** browsers there have no Web Bluetooth, so the same page is wrapped in a Capacitor app that uses native Bluetooth (`public/obd/capacitor-ble.js`).
+
+```sh
+bun install
+bun run ios:sync     # copy public/ into the iOS project
+bun run ios:open     # open in Xcode, pick your team under Signing, run on your phone
+```
+
+Run `bun run ios:sync` again after changing anything in `public/`.

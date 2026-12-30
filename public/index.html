@@ -7,11 +7,7 @@
 <link rel="preload" href="/fonts/montserrat.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png">
-<link rel="apple-touch-icon" href="/icon-192.png">
-<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="obdkit">
 <title>obdkit</title>
 <style>
   @font-face { font-family: "Montserrat"; src: url("/fonts/montserrat.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
@@ -27,7 +23,7 @@
   .wrap { max-width: 1080px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 32px) clamp(48px, 10vw, 96px);
     padding-left: max(clamp(16px, 4vw, 32px), env(safe-area-inset-left)); padding-right: max(clamp(16px, 4vw, 32px), env(safe-area-inset-right)); }
 
-  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; padding: clamp(18px, 4vw, 28px) 0 clamp(14px, 3vw, 20px); border-bottom: 1px solid var(--line); }
+  header { margin-top: env(safe-area-inset-top, 0px); display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; padding: clamp(18px, 4vw, 28px) 0 clamp(14px, 3vw, 20px); border-bottom: 1px solid var(--line); }
   h1 { font: 600 15px var(--sans); margin: 0; letter-spacing: -.01em; }
   #status { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; min-width: 0; }
   #status i { flex: none; }
@@ -122,6 +118,9 @@
   <header>
     <h1>obdkit</h1>
     <div id="status" class="busy"><i></i><span id="state">Connecting…</span></div>
+    <button id="link" hidden>Connect adapter</button>
+    <button id="resume" hidden>Connect to car</button>
+    <button id="research" hidden>Different car? Search again</button>
     <div id="meta"><span id="m-car"></span><span>Battery <b id="m-volt">–</b></span><span><b id="m-rate">–</b></span></div>
   </header>
 
@@ -208,18 +207,21 @@ const dur = (s) => s == null ? "–" : s >= 3600 ? `${Math.floor(s / 3600)} h ${
 
 // ---------- sensor cells
 const HERO = new Set(["0C", "0D"]);
+const RAIL = new Set(["22", "23", "59"]);   // fuel rail pressures arrive in kPa; shown in bar
 function buildCards(list) {
   $("cards").innerHTML = "";
   fields.clear();
-  for (const m of list) {
+  for (let m of list) {
     if (HERO.has(m.key)) continue;
+    const scale = RAIL.has(m.key) && m.unit === "kPa" ? 0.01 : 1;
+    if (scale !== 1) m = { ...m, unit: "bar" };
     const el = document.createElement("div");
     el.className = "cell stale";
     el.title = m.pid ? `OBD mode 01, PID ${m.pid}` : "Calculated from other readings";
     el.innerHTML = `<div class="lbl">${esc(m.name)}${m.derived ? " (est.)" : ""}</div><div class="val">–</div><canvas></canvas><div class="rng"></div>`;
     $("cards").appendChild(el);
     fields.set(m.key, { meta: m, el, val: el.querySelector(".val"), cv: el.querySelector("canvas"), rng: el.querySelector(".rng"),
-      hist: [], min: Infinity, max: -Infinity, dirty: false, last: 0 });
+      hist: [], min: Infinity, max: -Infinity, dirty: false, last: 0, scale });
   }
 }
 function update(key, v, ts, replay) {
@@ -227,6 +229,7 @@ function update(key, v, ts, replay) {
   if (key === "0D" && v != null) setSpd(v);
   const f = fields.get(key);
   if (!f) return;
+  if (typeof v === "number") v *= f.scale;
   f.last = Date.now();
   f.el.classList.remove("stale");
   const num = typeof v === "number";
@@ -339,7 +342,9 @@ const on = {
     $("state").textContent = m.state === "running" ? "Live" : m.detail || m.state;
     document.body.classList.toggle("offline", m.state !== "running");
     if (m.state !== "running") zeroAll();
-    $("status").className = m.state === "running" ? "running" : m.state === "disconnected" || m.state === "error" ? "down" : "busy";
+    $("resume").hidden = m.state !== "paused";
+    $("research").hidden = !(m.state === "paused" && m.pinned);
+    $("status").className = m.state === "idle" || m.state === "paused" ? "" : m.state === "running" ? "running" : m.state === "disconnected" || m.state === "error" ? "down" : "busy";
   },
   voltage(m) {
     const e = $("m-volt");
@@ -378,39 +383,82 @@ const on = {
   },
   console(m) { addLog(`<span class="con">${esc(m.cmd)} → ${esc(m.reply.join(" | ") || "(no reply)")}</span>`); },
 };
+// Two ways to reach the car:
+//  - server mode: the local Bun server runs the Bluetooth bridge and streams readings over WebSocket;
+//  - direct mode: this page talks to the adapter itself (Web Bluetooth), with no server at all.
+// Direct mode is used when there is no server to talk to, inside the native app, or with ?direct in the URL.
+let engine = null, wsEverOpened = false;
+const NATIVE = !!window.Capacitor?.isNativePlatform?.();
 function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
+  if (NATIVE || new URLSearchParams(location.search).has("direct")) return enterDirect();
+  try { ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`); }
+  catch { return enterDirect(); }
+  ws.onopen = () => { wsEverOpened = true; };
   ws.onmessage = (e) => { const m = JSON.parse(e.data); on[m.t]?.(m); };
-  ws.onclose = () => { on.status({ state: "disconnected", detail: "Server not reachable — retrying" }); setTimeout(connect, 1500); };
+  ws.onclose = () => {
+    if (!wsEverOpened) return enterDirect();
+    on.status({ state: "disconnected", detail: "Server not reachable — retrying" });
+    setTimeout(connect, 1500);
+  };
 }
-const send = (o) => ws?.readyState === 1 && ws.send(JSON.stringify(o));
+async function enterDirect() {
+  const btn = $("link");
+  const { Engine } = await import("/obd/engine.js");
+  const Transport = NATIVE
+    ? (await import("/obd/capacitor-ble.js")).CapacitorBleTransport
+    : (await import("/obd/web-bluetooth.js")).WebBluetoothTransport;
+  if (!Transport.supported) {
+    on.status({ state: "idle", detail: /iphone|ipad|ipod/i.test(navigator.userAgent)
+      ? "Bluetooth isn't available in iPhone browsers — use the iOS app, or Chrome on Android or a computer"
+      : "This browser can't use Bluetooth — open the page in Chrome or Edge" });
+    return;
+  }
+  on.status({ state: "idle", detail: "Not connected" });
+  btn.hidden = false;
+  btn.onclick = async () => {
+    if (engine) { const e = engine; engine = null; btn.textContent = "Connect adapter"; await e.stop(); return; }
+    let transport;
+    btn.disabled = true;
+    if (NATIVE) on.status({ state: "scanning", detail: "Looking for the adapter…" });
+    try { transport = await Transport.request(); }
+    catch (err) {   // chooser closed, Bluetooth off, or permission refused
+      if (NATIVE) on.status({ state: "idle", detail: /cancel/i.test(err?.message || "") ? "Not connected" : `Bluetooth: ${err?.message || "not available"}` });
+      return;
+    }
+    finally { btn.disabled = false; }
+    engine = new Engine(transport, (m) => on[m.t]?.(m));
+    btn.textContent = "Disconnect";
+    engine.run();
+  };
+}
+const send = (o) => engine ? engine.command(o) : ws?.readyState === 1 && ws.send(JSON.stringify(o));
 $("cmd").onkeydown = (e) => { const v = e.target.value.trim(); if (e.key === "Enter" && v) { send({ cmd: "raw", data: v }); e.target.value = ""; } };
 $("dtc-refresh").onclick = () => send({ cmd: "dtc" });
 $("fuel").onchange = (e) => send({ cmd: "fuel", fuel: e.target.value });
-$("trip-reset").onclick = () => send({ cmd: "trip_reset" });
+$("trip-reset").onclick = () => {
+  for (const [k] of TRIP) $("t-" + k).textContent = "–";   // clear at once, even with no adapter connected
+  send({ cmd: "trip_reset" });
+};
+$("resume").onclick = () => send({ cmd: "resume" });
+$("research").onclick = () => send({ cmd: "resume", search: true });
 $("rawbox").ontoggle = () => { logEl.scrollTop = logEl.scrollHeight; };
 connect();
 
-// ---------- install as an app
+// ---------- install as an app (Android only; iPhone has no install prompt and no Web Bluetooth)
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 (() => {
-  const box = $("install"), standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-  localStorage.removeItem("install-dismissed");   // older versions remembered a dismissal for good
-  if (standalone) return;
+  const box = $("install"), standalone = matchMedia("(display-mode: standalone)").matches;
+  if (standalone || !/android/i.test(navigator.userAgent)) return;
   let deferred = null;
-  const show = () => { box.hidden = false; requestAnimationFrame(() => box.classList.add("show")); };
   const hide = () => { box.classList.remove("show"); setTimeout(() => { box.hidden = true; }, 400); };
-  // Chrome, Edge, Android: the browser hands us an install prompt to trigger from our own button.
-  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferred = e; show(); });
+  // Chrome hands over its install prompt; we trigger it from our own button.
+  addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault(); deferred = e;
+    box.hidden = false; requestAnimationFrame(() => box.classList.add("show"));
+  });
   addEventListener("appinstalled", hide);
   $("install-go").onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; hide(); };
   $("install-no").onclick = hide;   // dismissed for this visit only; it returns the next time the site is opened
-  // iPhone/iPad Safari has no install prompt, so explain the manual route instead.
-  if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
-    $("install-text").textContent = "To install: tap Share, then Add to Home Screen";
-    $("install-go").hidden = true; $("install-no").textContent = "OK";
-    setTimeout(show, 1500);
-  }
 })();
 </script>
 </body>

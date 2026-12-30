@@ -29,8 +29,8 @@ def emit(obj):
     sys.stdout.flush()
 
 
-def status(state, detail=""):
-    emit({"t": "status", "state": state, "detail": detail, "ts": time.time()})
+def status(state, detail="", **extra):
+    emit({"t": "status", "state": state, "detail": detail, **extra, "ts": time.time()})
 
 
 # ---------------------------------------------------------------- PID table
@@ -167,6 +167,30 @@ def dtc_code(b1, b2):
 
 
 # ---------------------------------------------------------------- ELM link
+PROTO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "logs", "protocol")
+
+
+def saved_proto():
+    try:
+        with open(PROTO_FILE) as f:
+            v = f.read().strip()
+        return v if re.fullmatch(r"[1-9A-C]", v) else None
+    except OSError:
+        return None
+
+
+def save_proto(v):
+    try:
+        if v:
+            os.makedirs(os.path.dirname(PROTO_FILE), exist_ok=True)
+            with open(PROTO_FILE, "w") as f:
+                f.write(v)
+        elif os.path.exists(PROTO_FILE):
+            os.remove(PROTO_FILE)
+    except OSError:
+        pass
+
+
 class Elm:
     def __init__(self, client, wchar, write_with_response):
         self.client, self.wchar, self.wresp = client, wchar, write_with_response
@@ -301,6 +325,10 @@ class Bridge:
         self.proto = 6
         self.state = {}
         self.ci = False
+        self.fails = 0
+        self.volts = 0.0
+        self.locked = None
+        self.resume = None
 
     # ------------------------------------------------------------ parsing
     def parse(self, lines):
@@ -403,43 +431,75 @@ class Bridge:
                         "notify_char": notify.uuid, "write_char": write.uuid}
             status("init", "Initialising ELM327…")
             await self.elm.cmd("ATZ", 5)
-            for c in ("ATE0", "ATL0", "ATS0", "ATH1", "ATAT1", "ATSP0"):
+            # Pin the adapter to the car's known protocol. On automatic, the ELM327
+            # re-runs its protocol search on every unanswered request (ignition off),
+            # transmitting at bus speeds the car doesn't use.
+            self.locked = saved_proto()
+            for c in ("ATE0", "ATL0", "ATS0", "ATH1", "ATAT1", f"ATSP{self.locked or '0'}"):
                 await self.elm.cmd(c)
             ident = (await self.elm.cmd("ATI") or ["?"])[0]
             desc = (await self.elm.cmd("AT@1") or ["?"])[0]
             self.ble.update(elm=ident, description=desc)
             emit({"t": "adapter", **self.ble})
+            paused = ""
             while True:
-                await self.wait_for_ecu()
+                await self.wait_for_ecu(paused)
                 try:
                     await self.discover()
                     await self.poll()
                 except EcuLost:
-                    status("waiting", "ECU stopped answering — ignition off? Waiting…")
+                    paused = "The car stopped answering — ignition off? Tap Connect to car when it's back on."
 
-    async def wait_for_ecu(self):
-        n = 0
+    # One attempt per request. A silent car (ignition off) is never probed in a
+    # loop: the bridge goes quiet until the user asks again. Only the battery
+    # voltage keeps updating, which the adapter measures without touching the car.
+    async def wait_for_ecu(self, paused=""):
         while True:
-            await self.voltage()
-            msgs, txt = await self.obd("0100", 15)
-            if msgs:
-                return
-            n += 1
-            status("waiting", f"Adapter OK, no reply from the car ({txt or 'timeout'}). "
-                              f"Turn the ignition on. Attempt {n}…")
+            if not paused:
+                await self.voltage()
+                status("init", "Contacting the car…" if self.locked else "Searching for the car's protocol…")
+                msgs, txt = await self.obd("0100", 15)
+                if msgs:
+                    return
+                paused = (f"No reply from the car ({txt or 'timeout'}). "
+                          "Turn the ignition on, then tap Connect to car.")
+            status("paused", paused, pinned=bool(self.locked))
+            c = await self.wait_resume()
+            if c.get("search") and self.locked:  # a different car: search once
+                await self.elm.cmd("ATSP0")
+                self.locked = None
+                save_proto(None)
+            paused = ""
+
+    async def wait_resume(self):
+        self.resume = None
+        t = 0
+        while True:
             await self.drain_cmds()
-            await asyncio.sleep(3)
+            if self.resume:
+                r, self.resume = self.resume, None
+                return r
+            if t % 20 == 0:
+                await self.voltage()
+            t += 1
+            await asyncio.sleep(0.25)
 
     async def voltage(self):
         r = await self.elm.cmd("ATRV")
         m = re.search(r"([\d.]+)V", " ".join(r))
         if m:
-            emit({"t": "voltage", "v": float(m.group(1)), "ts": time.time()})
+            self.volts = float(m.group(1))
+            emit({"t": "voltage", "v": self.volts, "ts": time.time()})
 
     async def discover(self):
         status("init", "Discovering what the car supports…")
         n = (await self.elm.cmd("ATDPN") or ["6"])[0].lstrip("A")
         self.proto = int(n, 16) if HEX.match(n) else 6
+        pin = f"{self.proto:X}"
+        if self.locked != pin and re.fullmatch(r"[1-9A-C]", pin):
+            await self.elm.cmd(f"ATSP{pin}")
+            self.locked = pin
+            save_proto(pin)
         pname = " ".join(await self.elm.cmd("ATDP")).replace("AUTO,", "").strip()
         emit({"t": "adapter", **self.ble, "protocol": pname, "protocol_num": self.proto})
 
@@ -637,6 +697,8 @@ class Bridge:
                 else:
                     self.trip.fuel, self.trip.fuel_mode, self.trip.fuel_reason = c["fuel"], "manual", "set by you"
                 emit(self.trip.summary())
+            elif kind == "resume":
+                self.resume = c
             elif kind == "trip_reset":
                 old = self.trip
                 self.trip = Trip()
